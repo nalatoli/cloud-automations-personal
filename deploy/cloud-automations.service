@@ -1,0 +1,34 @@
+# systemd unit for the Cloud Automations API.
+# Install (as root):
+#   cp deploy/cloud-automations.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now cloud-automations
+#
+# Adjust APP_DIR paths, the user, and NGINX_IP (the IP of the LXC running nginx).
+
+[Unit]
+Description=Cloud Automations API (FastAPI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cloudauto
+Group=cloudauto
+WorkingDirectory=/opt/cloud-automations
+ExecStart=/opt/cloud-automations/.venv/bin/uvicorn app.main:app \
+    --host 0.0.0.0 --port 8000 \
+    --proxy-headers --forwarded-allow-ips=NGINX_IP \
+    --no-server-header
+Restart=on-failure
+RestartSec=5
+
+# Hardening. If the service fails with status 226/NAMESPACE inside the LXC, enable
+# "nesting" on the container (Options -> Features) or comment these lines out.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/cloud-automations/data
+
+[Install]
+WantedBy=multi-user.target

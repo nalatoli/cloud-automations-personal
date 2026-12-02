@@ -1,0 +1,37 @@
+[project]
+name = "cloud-automations"
+version = "0.1.0"
+description = "Personal FastAPI service that runs automations against cloud provider APIs"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.118",
+    "uvicorn[standard]>=0.37",
+    "httpx>=0.28",
+    "pydantic-settings>=2.11",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4",
+    "respx>=0.22",
+    "ruff>=0.13",
+]
+
+[tool.uv]
+# This is an application, not a library: don't build/install it as a package.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
