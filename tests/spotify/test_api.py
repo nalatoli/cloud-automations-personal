@@ -2,12 +2,15 @@ import json
 from pathlib import Path
 
 import httpx
+import pytest
 import respx
 from fastapi.testclient import TestClient
 
 from app.providers.spotify.auth import TOKEN_URL
 
-PLAYLIST = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"
+PLAYLIST_ID = "37i9dQZF1DXcBWIGoYBM5M"
+PLAYLIST = f"spotify:playlist:{PLAYLIST_ID}"
+ALBUM_ID = "4aawyAB9vmqN3uQ7FjRGTy"
 TRACK = "spotify:track:4uLU6hMCjMI75M1A2tKUQC"
 
 TV = {
@@ -48,8 +51,12 @@ def test_list_devices(client: TestClient, spotify: respx.MockRouter) -> None:
     assert [d["name"] for d in response.json()] == ["LG C5", "iPhone"]
 
 
-def test_play_playlist_on_inactive_tv(client: TestClient, spotify: respx.MockRouter) -> None:
+def test_play_playlist_on_inactive_tv(
+    client: TestClient, spotify: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.providers.spotify.service.random.randrange", lambda n: 7)
     route(spotify, "GET", "/me/player/devices").mock(return_value=devices(PHONE, TV))
+    route(spotify, "GET", f"/playlists/{PLAYLIST_ID}").respond(json={"tracks": {"total": 50}})
     transfer = route(spotify, "PUT", "/me/player").respond(204)
     shuffle = route(spotify, "PUT", "/me/player/shuffle").respond(204)
     volume = route(spotify, "PUT", "/me/player/volume").respond(204)
@@ -72,8 +79,12 @@ def test_play_playlist_on_inactive_tv(client: TestClient, spotify: respx.MockRou
     assert volume.calls.last.request.url.params["volume_percent"] == "40"
     play_request = play.calls.last.request
     assert play_request.url.params["device_id"] == "tv-id"
-    assert json.loads(play_request.content) == {"context_uri": PLAYLIST}
+    assert json.loads(play_request.content) == {
+        "context_uri": PLAYLIST,
+        "offset": {"position": 7},
+    }
     assert play_request.headers["Authorization"] == "Bearer access-1"
+    assert shuffle.call_count == 2  # before play, and re-applied after
 
 
 def test_play_track_from_link(client: TestClient, spotify: respx.MockRouter) -> None:
@@ -151,6 +162,7 @@ def test_volume_unsupported_is_a_warning(client: TestClient, spotify: respx.Mock
 
 def test_shuffle_retried_after_play(client: TestClient, spotify: respx.MockRouter) -> None:
     route(spotify, "GET", "/me/player/devices").mock(return_value=devices(TV))
+    route(spotify, "GET", f"/playlists/{PLAYLIST_ID}").respond(json={"tracks": {"total": 1}})
     route(spotify, "PUT", "/me/player").respond(204)
     shuffle = route(spotify, "PUT", "/me/player/shuffle")
     shuffle.side_effect = [
@@ -273,3 +285,58 @@ def test_resume_named_device(client: TestClient, spotify: respx.MockRouter) -> N
 
     assert response.status_code == 204
     assert play.calls.last.request.url.params["device_id"] == "tv-id"
+
+
+def test_shuffle_playlist_length_unavailable(client: TestClient, spotify: respx.MockRouter) -> None:
+    route(spotify, "GET", "/me/player/devices").mock(
+        return_value=devices({**TV, "is_active": True})
+    )
+    route(spotify, "GET", f"/playlists/{PLAYLIST_ID}").respond(
+        404, json={"error": {"status": 404, "message": "Resource not found"}}
+    )
+    route(spotify, "PUT", "/me/player/shuffle").respond(204)
+    play = route(spotify, "PUT", "/me/player/play").respond(204)
+
+    response = client.post(
+        "/spotify/play", json={"device": "LG C5", "uri": PLAYLIST, "shuffle": True}
+    )
+
+    assert response.status_code == 200
+    assert json.loads(play.calls.last.request.content) == {"context_uri": PLAYLIST}
+    assert "Could not read the playlist's length" in response.json()["warnings"][0]
+
+
+def test_shuffle_album_uses_random_offset(
+    client: TestClient, spotify: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.providers.spotify.service.random.randrange", lambda n: n - 1)
+    route(spotify, "GET", "/me/player/devices").mock(
+        return_value=devices({**TV, "is_active": True})
+    )
+    route(spotify, "GET", f"/albums/{ALBUM_ID}").respond(json={"total_tracks": 12})
+    route(spotify, "PUT", "/me/player/shuffle").respond(204)
+    play = route(spotify, "PUT", "/me/player/play").respond(204)
+
+    response = client.post(
+        "/spotify/play",
+        json={"device": "LG C5", "uri": f"spotify:album:{ALBUM_ID}", "shuffle": True},
+    )
+
+    assert response.status_code == 200
+    assert json.loads(play.calls.last.request.content)["offset"] == {"position": 11}
+
+
+def test_no_offset_without_shuffle(client: TestClient, spotify: respx.MockRouter) -> None:
+    route(spotify, "GET", "/me/player/devices").mock(
+        return_value=devices({**TV, "is_active": True})
+    )
+    lookup = route(spotify, "GET", f"/playlists/{PLAYLIST_ID}").respond(
+        json={"tracks": {"total": 9}}
+    )
+    play = route(spotify, "PUT", "/me/player/play").respond(204)
+
+    response = client.post("/spotify/play", json={"device": "LG C5", "uri": PLAYLIST})
+
+    assert response.status_code == 200
+    assert not lookup.called
+    assert json.loads(play.calls.last.request.content) == {"context_uri": PLAYLIST}

@@ -75,13 +75,29 @@ class SpotifyClient:
         *,
         context_uri: str | None = None,
         uris: list[str] | None = None,
+        offset: int | None = None,
     ) -> None:
         body: dict[str, Any] = {}
         if context_uri:
             body["context_uri"] = context_uri
         if uris:
             body["uris"] = uris
+        if offset is not None:
+            body["offset"] = {"position": offset}
         await self._request("PUT", "/me/player/play", params={"device_id": device_id}, json=body)
+
+    async def get_track_count(self, kind: str, item_id: str) -> int | None:
+        """Number of tracks in a playlist or album."""
+        if kind == "album":
+            response = await self._request("GET", f"/albums/{item_id}")
+            return response.json().get("total_tracks")
+        if kind == "playlist":
+            response = await self._request("GET", f"/playlists/{item_id}")
+            data = response.json()
+            # Spotify has used both "tracks" and "items" for the playlist's item page.
+            page = data.get("tracks") or data.get("items") or {}
+            return page.get("total") if isinstance(page, dict) else None
+        return None
 
     async def resume(self, device_id: str | None = None) -> None:
         await self._request("PUT", "/me/player/play", params={"device_id": device_id})

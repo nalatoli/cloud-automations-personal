@@ -11,7 +11,13 @@ log = logging.getLogger(__name__)
 
 AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"  # noqa: S105 - a URL, not a secret
-SCOPES = ("user-read-playback-state", "user-modify-playback-state")
+SCOPES = (
+    "user-read-playback-state",
+    "user-modify-playback-state",
+    # Only used to read a playlist's length (random start track when shuffling).
+    "playlist-read-private",
+    "playlist-read-collaborative",
+)
 
 # Refresh a little before the token actually expires.
 EXPIRY_MARGIN_SECONDS = 60

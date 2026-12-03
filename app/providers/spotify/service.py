@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import random
 import time
 from collections.abc import Awaitable, Callable
 
@@ -17,7 +18,7 @@ from app.providers.spotify.schemas import (
     TransferRequest,
     TransferResponse,
 )
-from app.providers.spotify.uris import parse_spotify_uri
+from app.providers.spotify.uris import SpotifyURI, parse_spotify_uri
 
 log = logging.getLogger(__name__)
 
@@ -74,15 +75,15 @@ class SpotifyService:
             except SpotifyAPIError as exc:
                 log.info("Transfer before play failed (%s); playing directly", exc.message)
 
+        shuffle_op: Op | None = None
         ops: list[Op] = []
         if req.shuffle is not None:
             shuffle = req.shuffle
-            ops.append(
-                (
-                    f"set shuffle {'on' if shuffle else 'off'}",
-                    lambda: self._client.set_shuffle(shuffle, device_id),
-                )
+            shuffle_op = (
+                f"set shuffle {'on' if shuffle else 'off'}",
+                lambda: self._client.set_shuffle(shuffle, device_id),
             )
+            ops.append(shuffle_op)
         if req.volume is not None:
             if device.supports_volume:
                 volume = req.volume
@@ -95,12 +96,22 @@ class SpotifyService:
         # Settings can fail while the device is still becoming active; retry those after play.
         failed = await self._run(ops)
 
+        # Spotify always starts a context at its first track, even with shuffle on, so pick a
+        # random starting track ourselves.
+        offset = None
+        if req.shuffle and target.is_context:
+            offset = await self._random_offset(target, warnings)
+
         if target.is_context:
-            await self._client.start_playback(device_id, context_uri=target.uri)
+            await self._client.start_playback(device_id, context_uri=target.uri, offset=offset)
         else:
             await self._client.start_playback(device_id, uris=[target.uri])
 
-        for label, op in failed:
+        # Some devices reset shuffle when a new context starts, so always re-apply it.
+        retry = list(failed)
+        if shuffle_op and shuffle_op not in retry:
+            retry.append(shuffle_op)
+        for label, op in retry:
             try:
                 await op()
             except SpotifyAPIError as exc:
@@ -137,6 +148,22 @@ class SpotifyService:
             return None
         _, device_id, _ = await self.wait_for_device(device_name, max_wait=0)
         return device_id
+
+    async def _random_offset(self, target: SpotifyURI, warnings: list[str]) -> int | None:
+        """A random track position in the playlist/album, or None if it can't be determined."""
+        if target.kind not in {"playlist", "album"}:
+            return None  # Spotify doesn't accept a starting position for artists/shows
+        try:
+            total = await self._client.get_track_count(target.kind, target.id)
+        except SpotifyAPIError as exc:
+            warnings.append(
+                f"Could not read the {target.kind}'s length ({exc.message}); "
+                "the first track plays first, then shuffle continues"
+            )
+            return None
+        if not total or total < 2:
+            return None
+        return random.randrange(total)  # noqa: S311 - not security-sensitive
 
     @staticmethod
     async def _run(ops: list[Op]) -> list[Op]:

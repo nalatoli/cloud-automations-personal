@@ -37,6 +37,11 @@ All need the `X-API-Key` header.
 - `wait_seconds` defaults to `SPOTIFY_DEVICE_WAIT_SECONDS` (max 120).
 - If shuffle or volume can't be applied, `/spotify/play` still plays and lists the
   problem in `warnings`.
+- `shuffle: true` turns shuffle on, starts a playlist or album at a random track, and turns
+  shuffle on again once playback has started. Without the random start, Spotify always
+  plays the first track first. If the length can't be read (for example, Spotify-owned
+  playlists hidden from the API), the first track plays first and a warning says so.
+  Artists and shows can't start at a chosen track.
 - `/spotify/load` does the same as `/spotify/play`, then pauses at 0:00. Spotify has no
   way to set a track without playing it, so a fraction of a second may be audible. Use it
   when something else will change where the audio goes (such as switching the output to
@@ -79,6 +84,11 @@ Run this from the project root on a machine with a browser:
 ```bash
 uv run python -m scripts.spotify_auth
 ```
+
+The login asks for permission to control playback and to read your playlists. The
+playlist permission is only used to count a playlist's tracks for the random shuffle
+start. Tokens created before this permission was added still work; run the script again
+to enable the random start for private playlists.
 
 Log in and approve in the browser. This writes `SPOTIFY_TOKEN_FILE` (default
 `data/spotify_token.json`). If you ran it somewhere other than the server, copy that file
