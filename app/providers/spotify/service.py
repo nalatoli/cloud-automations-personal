@@ -97,11 +97,22 @@ class SpotifyService:
         failed = await self._run(ops)
 
         # Spotify always starts a context at its first track, even with shuffle on, so pick a
-        # random starting track ourselves.
-        offset = None
+        # random starting track ourselves. If the length is unknown, skip once after play.
+        offset, skip_after_play = None, False
         if req.shuffle and target.is_context:
-            offset = await self._random_offset(target, warnings)
+            offset, skip_after_play = await self._random_start(target)
 
+        log.info(
+            "Playing %s on %r (shuffle=%s, start=%s)",
+            target.uri,
+            device.name,
+            req.shuffle,
+            "skip to a random track"
+            if skip_after_play
+            else offset
+            if offset is not None
+            else "first",
+        )
         if target.is_context:
             await self._client.start_playback(device_id, context_uri=target.uri, offset=offset)
         else:
@@ -117,6 +128,21 @@ class SpotifyService:
             except SpotifyAPIError as exc:
                 warnings.append(f"Could not {label}: {exc.message}")
 
+        if skip_after_play:
+            try:
+                # Spotify keeps its shuffle order while shuffle stays on, so the skip would
+                # land on the same track every time. Toggling it off and on reshuffles.
+                await self._client.set_shuffle(False, device_id)
+                await self._client.set_shuffle(True, device_id)
+                await self._client.skip_next(device_id)
+            except SpotifyAPIError as exc:
+                warnings.append(
+                    f"Could not skip to a random track ({exc.message}); "
+                    "the first track plays first, then shuffle continues"
+                )
+
+        for warning in warnings:
+            log.warning("%s", warning)
         return PlayResponse(device=device, uri=target.uri, waited_seconds=waited, warnings=warnings)
 
     async def load(self, req: PlayRequest) -> PlayResponse:
@@ -149,21 +175,26 @@ class SpotifyService:
         _, device_id, _ = await self.wait_for_device(device_name, max_wait=0)
         return device_id
 
-    async def _random_offset(self, target: SpotifyURI, warnings: list[str]) -> int | None:
-        """A random track position in the playlist/album, or None if it can't be determined."""
+    async def _random_start(self, target: SpotifyURI) -> tuple[int | None, bool]:
+        """How to start a shuffled context at a random track.
+
+        Returns (offset, skip_after_play): a random track position when the context's length
+        can be read, otherwise skip_after_play=True (with shuffle on, the next track is
+        random). Spotify hides the tracks of playlists you don't own from Development-mode
+        apps, and artists/shows don't accept a starting position at all.
+        """
         if target.kind not in {"playlist", "album"}:
-            return None  # Spotify doesn't accept a starting position for artists/shows
+            return None, True
         try:
             total = await self._client.get_track_count(target.kind, target.id)
         except SpotifyAPIError as exc:
-            warnings.append(
-                f"Could not read the {target.kind}'s length ({exc.message}); "
-                "the first track plays first, then shuffle continues"
-            )
-            return None
-        if not total or total < 2:
-            return None
-        return random.randrange(total)  # noqa: S311 - not security-sensitive
+            log.info("Could not read the %s's length (%s)", target.kind, exc.message)
+            total = None
+        if total is None:
+            return None, True
+        if total < 2:
+            return None, False
+        return random.randrange(total), False  # noqa: S311 - not security-sensitive
 
     @staticmethod
     async def _run(ops: list[Op]) -> list[Op]:

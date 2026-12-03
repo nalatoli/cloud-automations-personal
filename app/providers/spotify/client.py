@@ -99,6 +99,9 @@ class SpotifyClient:
             return page.get("total") if isinstance(page, dict) else None
         return None
 
+    async def skip_next(self, device_id: str | None = None) -> None:
+        await self._request("POST", "/me/player/next", params={"device_id": device_id})
+
     async def resume(self, device_id: str | None = None) -> None:
         await self._request("PUT", "/me/player/play", params={"device_id": device_id})
 

@@ -287,15 +287,18 @@ def test_resume_named_device(client: TestClient, spotify: respx.MockRouter) -> N
     assert play.calls.last.request.url.params["device_id"] == "tv-id"
 
 
-def test_shuffle_playlist_length_unavailable(client: TestClient, spotify: respx.MockRouter) -> None:
+def test_shuffle_skips_when_length_lookup_fails(
+    client: TestClient, spotify: respx.MockRouter
+) -> None:
     route(spotify, "GET", "/me/player/devices").mock(
         return_value=devices({**TV, "is_active": True})
     )
     route(spotify, "GET", f"/playlists/{PLAYLIST_ID}").respond(
-        404, json={"error": {"status": 404, "message": "Resource not found"}}
+        403, json={"error": {"status": 403, "message": "Forbidden"}}
     )
     route(spotify, "PUT", "/me/player/shuffle").respond(204)
     play = route(spotify, "PUT", "/me/player/play").respond(204)
+    skip = route(spotify, "POST", "/me/player/next").respond(204)
 
     response = client.post(
         "/spotify/play", json={"device": "LG C5", "uri": PLAYLIST, "shuffle": True}
@@ -303,7 +306,76 @@ def test_shuffle_playlist_length_unavailable(client: TestClient, spotify: respx.
 
     assert response.status_code == 200
     assert json.loads(play.calls.last.request.content) == {"context_uri": PLAYLIST}
-    assert "Could not read the playlist's length" in response.json()["warnings"][0]
+    assert skip.calls.last.request.url.params["device_id"] == "tv-id"
+    assert response.json()["warnings"] == []
+
+
+def test_shuffle_skips_when_playlist_hides_tracks(
+    client: TestClient, spotify: respx.MockRouter
+) -> None:
+    # Spotify omits the track list for playlists the user doesn't own.
+    route(spotify, "GET", "/me/player/devices").mock(
+        return_value=devices({**TV, "is_active": True})
+    )
+    route(spotify, "GET", f"/playlists/{PLAYLIST_ID}").respond(
+        json={"id": PLAYLIST_ID, "name": "x"}
+    )
+    shuffle = route(spotify, "PUT", "/me/player/shuffle").respond(204)
+    route(spotify, "PUT", "/me/player/play").respond(204)
+    skip = route(spotify, "POST", "/me/player/next").respond(204)
+
+    response = client.post(
+        "/spotify/play", json={"device": "LG C5", "uri": PLAYLIST, "shuffle": True}
+    )
+
+    assert response.status_code == 200
+    assert skip.called
+    # set before play, re-applied after, then toggled off/on to reshuffle before the skip
+    states = [c.request.url.params["state"] for c in shuffle.calls]
+    assert states == ["true", "true", "false", "true"]
+    order = [c.request.url.path for c in spotify.calls]
+    assert order.index("/v1/me/player/next") == len(order) - 1
+
+
+def test_shuffle_skip_failure_is_a_warning(client: TestClient, spotify: respx.MockRouter) -> None:
+    route(spotify, "GET", "/me/player/devices").mock(
+        return_value=devices({**TV, "is_active": True})
+    )
+    route(spotify, "GET", f"/playlists/{PLAYLIST_ID}").respond(json={})
+    route(spotify, "PUT", "/me/player/shuffle").respond(204)
+    route(spotify, "PUT", "/me/player/play").respond(204)
+    route(spotify, "POST", "/me/player/next").respond(
+        403, json={"error": {"status": 403, "message": "Restriction violated"}}
+    )
+
+    response = client.post(
+        "/spotify/play", json={"device": "LG C5", "uri": PLAYLIST, "shuffle": True}
+    )
+
+    assert response.status_code == 200
+    assert "Could not skip to a random track" in response.json()["warnings"][0]
+
+
+def test_load_with_shuffle_skips_then_rewinds(
+    client: TestClient, spotify: respx.MockRouter
+) -> None:
+    route(spotify, "GET", "/me/player/devices").mock(return_value=devices(PHONE))
+    route(spotify, "GET", f"/playlists/{PLAYLIST_ID}").respond(json={})
+    route(spotify, "PUT", "/me/player/shuffle").respond(204)
+    route(spotify, "PUT", "/me/player/play").respond(204)
+    skip = route(spotify, "POST", "/me/player/next").respond(204)
+    pause = route(spotify, "PUT", "/me/player/pause").respond(204)
+    seek = route(spotify, "PUT", "/me/player/seek").respond(204)
+
+    response = client.post(
+        "/spotify/load", json={"device": "iPhone", "uri": PLAYLIST, "shuffle": True}
+    )
+
+    assert response.status_code == 200
+    order = [c.request.url.path for c in spotify.calls]
+    assert order.index("/v1/me/player/next") < order.index("/v1/me/player/pause")
+    assert order.index("/v1/me/player/pause") < order.index("/v1/me/player/seek")
+    assert skip.called and pause.called and seek.called
 
 
 def test_shuffle_album_uses_random_offset(
