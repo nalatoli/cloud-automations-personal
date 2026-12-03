@@ -25,8 +25,10 @@ All need the `X-API-Key` header.
 | GET    | `/spotify/devices`  |                                                             |
 | GET    | `/spotify/playback` |                                                             |
 | POST   | `/spotify/play`     | `{"device", "uri", "shuffle"?, "volume"?, "wait_seconds"?}` |
+| POST   | `/spotify/load`     | same as `/spotify/play`                                     |
 | POST   | `/spotify/transfer` | `{"device", "play"?: true, "wait_seconds"?}`                |
 | POST   | `/spotify/pause`    | `{"device"?}`                                               |
+| POST   | `/spotify/resume`   | `{"device"?}`                                               |
 
 - `device` is the Connect device name, matched without regard to case, or a device ID.
   List the names with `GET /spotify/devices`.
@@ -35,6 +37,11 @@ All need the `X-API-Key` header.
 - `wait_seconds` defaults to `SPOTIFY_DEVICE_WAIT_SECONDS` (max 120).
 - If shuffle or volume can't be applied, `/spotify/play` still plays and lists the
   problem in `warnings`.
+- `/spotify/load` does the same as `/spotify/play`, then pauses at 0:00. Spotify has no
+  way to set a track without playing it, so a fraction of a second may be audible. Use it
+  when something else will change where the audio goes (such as switching the output to
+  an AirPlay speaker) before the music should start. Then call `/spotify/resume`.
+- `/spotify/pause` and `/spotify/resume` act on the active device when `device` is omitted.
 - `GET /spotify/playback` returns `null` when nothing is playing.
 
 | Status | Meaning                                                                      |

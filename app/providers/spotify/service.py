@@ -108,16 +108,35 @@ class SpotifyService:
 
         return PlayResponse(device=device, uri=target.uri, waited_seconds=waited, warnings=warnings)
 
+    async def load(self, req: PlayRequest) -> PlayResponse:
+        """Like play, but leave it paused at 0:00 so it can be resumed later.
+
+        Spotify has no "set without playing" call, so this starts playback and immediately
+        pauses and rewinds it.
+        """
+        response = await self.play(req)
+        device_id = response.device.id
+        await self._client.pause(device_id)
+        await self._client.seek(0, device_id)
+        return response
+
     async def transfer(self, req: TransferRequest) -> TransferResponse:
         device, device_id, waited = await self.wait_for_device(req.device, req.wait_seconds)
         await self._client.transfer_playback(device_id, play=req.play)
         return TransferResponse(device=device, waited_seconds=waited)
 
     async def pause(self, device_name: str | None) -> None:
-        device_id = None
-        if device_name:
-            _, device_id, _ = await self.wait_for_device(device_name, max_wait=0)
-        await self._client.pause(device_id)
+        await self._client.pause(await self._optional_device_id(device_name))
+
+    async def resume(self, device_name: str | None) -> None:
+        await self._client.resume(await self._optional_device_id(device_name))
+
+    async def _optional_device_id(self, device_name: str | None) -> str | None:
+        """Resolve a device name now (no waiting); None means the currently active device."""
+        if not device_name:
+            return None
+        _, device_id, _ = await self.wait_for_device(device_name, max_wait=0)
+        return device_id
 
     @staticmethod
     async def _run(ops: list[Op]) -> list[Op]:

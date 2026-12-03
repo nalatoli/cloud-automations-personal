@@ -7,7 +7,7 @@ from app.core.security import require_api_key
 from app.providers.spotify.client import SpotifyClient
 from app.providers.spotify.schemas import (
     Device,
-    PauseRequest,
+    DeviceRequest,
     PlaybackState,
     PlayRequest,
     PlayResponse,
@@ -47,11 +47,21 @@ async def play(body: PlayRequest, service: Service) -> PlayResponse:
     return await service.play(body)
 
 
+@router.post("/load", summary="Load a track/playlist/... on a device, paused at the start")
+async def load(body: PlayRequest, service: Service) -> PlayResponse:
+    return await service.load(body)
+
+
 @router.post("/transfer", summary="Move current playback to a device")
 async def transfer(body: TransferRequest, service: Service) -> TransferResponse:
     return await service.transfer(body)
 
 
 @router.post("/pause", status_code=status.HTTP_204_NO_CONTENT, summary="Pause playback")
-async def pause(service: Service, body: PauseRequest | None = None) -> None:
+async def pause(service: Service, body: DeviceRequest | None = None) -> None:
     await service.pause(body.device if body else None)
+
+
+@router.post("/resume", status_code=status.HTTP_204_NO_CONTENT, summary="Resume playback")
+async def resume(service: Service, body: DeviceRequest | None = None) -> None:
+    await service.resume(body.device if body else None)

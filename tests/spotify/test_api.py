@@ -236,3 +236,40 @@ def test_playback_nothing_playing(client: TestClient, spotify: respx.MockRouter)
     response = client.get("/spotify/playback")
     assert response.status_code == 200
     assert response.json() is None
+
+
+def test_load_leaves_track_paused_at_start(client: TestClient, spotify: respx.MockRouter) -> None:
+    route(spotify, "GET", "/me/player/devices").mock(return_value=devices(PHONE))
+    play = route(spotify, "PUT", "/me/player/play").respond(204)
+    pause = route(spotify, "PUT", "/me/player/pause").respond(204)
+    seek = route(spotify, "PUT", "/me/player/seek").respond(204)
+
+    response = client.post("/spotify/load", json={"device": "iPhone", "uri": TRACK})
+
+    assert response.status_code == 200, response.text
+    assert json.loads(play.calls.last.request.content) == {"uris": [TRACK]}
+    assert pause.calls.last.request.url.params["device_id"] == "phone-id"
+    seek_params = seek.calls.last.request.url.params
+    assert seek_params["position_ms"] == "0"
+    assert seek_params["device_id"] == "phone-id"
+
+
+def test_resume_active_device(client: TestClient, spotify: respx.MockRouter) -> None:
+    play = route(spotify, "PUT", "/me/player/play").respond(204)
+
+    response = client.post("/spotify/resume")
+
+    assert response.status_code == 204
+    request = play.calls.last.request
+    assert "device_id" not in request.url.params
+    assert request.content == b""  # no body = resume, not start something new
+
+
+def test_resume_named_device(client: TestClient, spotify: respx.MockRouter) -> None:
+    route(spotify, "GET", "/me/player/devices").mock(return_value=devices(PHONE, TV))
+    play = route(spotify, "PUT", "/me/player/play").respond(204)
+
+    response = client.post("/spotify/resume", json={"device": "LG C5"})
+
+    assert response.status_code == 204
+    assert play.calls.last.request.url.params["device_id"] == "tv-id"

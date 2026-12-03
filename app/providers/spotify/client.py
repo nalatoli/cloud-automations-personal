@@ -83,6 +83,16 @@ class SpotifyClient:
             body["uris"] = uris
         await self._request("PUT", "/me/player/play", params={"device_id": device_id}, json=body)
 
+    async def resume(self, device_id: str | None = None) -> None:
+        await self._request("PUT", "/me/player/play", params={"device_id": device_id})
+
+    async def seek(self, position_ms: int, device_id: str | None = None) -> None:
+        await self._request(
+            "PUT",
+            "/me/player/seek",
+            params={"position_ms": position_ms, "device_id": device_id},
+        )
+
     async def pause(self, device_id: str | None = None) -> None:
         await self._request("PUT", "/me/player/pause", params={"device_id": device_id})
 

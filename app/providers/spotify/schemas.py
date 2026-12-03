@@ -84,7 +84,7 @@ class TransferResponse(BaseModel):
     waited_seconds: float
 
 
-class PauseRequest(BaseModel):
+class DeviceRequest(BaseModel):
     device: str | None = Field(
         default=None, description=f"{DEVICE_DESCRIPTION}. Omit for the active device."
     )
